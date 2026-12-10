@@ -98,6 +98,35 @@ Enter clicks where the pointer sits (Shift right, Ctrl middle). Esc, Space, or
 Tab leave the submap. The submap is defined by the plugin at runtime, so
 nothing needs adding to `bindings.lua`.
 
+## Control mode
+
+`SUPER + SHIFT + D` turns the pointer itself into a keyboard-driven cursor:
+the real pointer moves, so hover, tooltips and dropdown menus behave exactly
+as with a mouse. It stays active until Esc.
+
+| Key | Action |
+|---|---|
+| arrows or `h j k l` | move the pointer (hold to repeat) |
+| `Ctrl +` move | move faster |
+| `Space` / `Enter` | left click (`Shift` right, `Ctrl` middle, `Alt` double) |
+| `u` / `d` or `PgUp` / `PgDn` | scroll up / down |
+| `v` or `Insert` | press the left button; move; press again to release (drag objects, select text) |
+| `Tab` | scroll mode (`Tab` there returns here) |
+| `Home` or `c` | re-centre the pointer on the focused screen |
+| `Esc` | leave control mode |
+
+`Shift + arrows` are deliberately left unbound: with the submap active they
+reach the focused app, so its native text selection keeps working.
+
+With a non-Latin layout (e.g. Russian) letter keys do not match Hyprland
+binds, so every action also has a layout-independent key: arrows,
+`Space`/`Enter`, `Insert`, `Home`, `PgUp`/`PgDn`, `Tab`, `Esc`.
+
+Dragging needs `ydotool` to hold the button down: `omarchy pkg add ydotool`
+and `systemctl --user enable --now ydotool.service`. Without it the mode
+still works, drag does nothing, and the pill says so. A pill at the bottom
+of the screen shows `CONTROL` or `DRAG` while the mode is active.
+
 ## Settings
 
 Press `?` inside the overlay for the settings card. Each row has a key.
