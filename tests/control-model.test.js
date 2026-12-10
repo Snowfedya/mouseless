@@ -46,6 +46,9 @@ assert.strictEqual(press.submap, C.SUBMAP_DRAG)
 const ins = ctrl.find((b) => b.keys === "Insert")
 assert.strictEqual(ins.cmd, press.cmd)
 assert.strictEqual(ins.submap, press.submap)
+// The centre bind is resolved at press time, not baked at definition time.
+assert.strictEqual(ctrl.find((b) => b.keys === "Home").centre, true)
+assert.strictEqual(ctrl.find((b) => b.keys === "c").centre, true)
 // Releasing always happens before leaving the drag submap.
 const esc = drag.find((b) => b.keys === "Escape")
 assert.strictEqual(esc.cmd, C.holdCommand(false))
@@ -58,9 +61,8 @@ assert.deepStrictEqual(scroll.find((b) => b.keys === "Tab"), { keys: "Tab", subm
 assert.ok(scroll.find((b) => b.keys === "j").repeat)
 console.log("control-binds ok")
 
-const center = { centerX: 960, centerY: 540 }
-const withYdo = C.submapsLua({ ...center, ydotool: true })
-const noYdo = C.submapsLua({ ...center, ydotool: false })
+const withYdo = C.submapsLua({ ydotool: true })
+const noYdo = C.submapsLua({ ydotool: false })
 // One definition per submap, in one guarded chunk.
 assert.ok(withYdo.startsWith("if _G.mouseless_submaps_defined then return end\n"))
 assert.ok(withYdo.indexOf('hl.define_submap("mouseless-control"') < withYdo.indexOf('hl.define_submap("mouseless-drag"'))
@@ -70,8 +72,9 @@ assert.ok(withYdo.indexOf('hl.define_submap("mouseless-drag"') < withYdo.indexOf
 const controlLua = withYdo.slice(withYdo.indexOf('hl.define_submap("mouseless-control"'), withYdo.indexOf('hl.define_submap("mouseless-drag"'))
 assert.ok(controlLua.includes('hl.bind("Left", hl.dsp.exec_cmd("/usr/bin/wlrctl pointer move -16 0"), { repeating = true })'))
 assert.ok(!controlLua.includes('hl.bind("Return", hl.dsp.exec_cmd("/usr/bin/wlrctl pointer click left"), { repeating = true })'))
-// Centre is integer geometry, never text.
-assert.ok(withYdo.includes('hl.bind("Home", hl.dsp.cursor.move({x=960, y=540}))'))
+// Centre is resolved when pressed against the active monitor, never baked in.
+assert.ok(withYdo.includes('hl.bind("Home", function() local m = hl.get_active_monitor(); if m then hl.dispatch(hl.dsp.cursor.move({x = m.x + math.floor(m.width / 2), y = m.y + math.floor(m.height / 2)})) end end)'))
+assert.ok(!withYdo.includes("x=960"))
 // Pressing drag is a function: press, then submap (one line, so `end)` lines
 // below are exactly the submap closers).
 assert.ok(withYdo.includes('hl.bind("v", function() hl.dispatch(hl.dsp.exec_cmd("/usr/bin/ydotool click 0x40")); hl.dispatch(hl.dsp.submap("mouseless-drag")) end)'))

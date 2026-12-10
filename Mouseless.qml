@@ -138,6 +138,9 @@ Item {
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) {}
     root.mode = payload.mode ? String(payload.mode) : "hint"
     if (root.mode === "control") { root.enterControlMode(); return }
+    // The hint overlay takes exclusive keyboard focus, so no submap may stay
+    // active underneath it.
+    if (root.scrollMode || root.controlMode || root.dragMode) root.exitSubmap()
     root.resetSelection()
     root.settingsOpen = false
     root.activeScreen = root.focusedScreen()
@@ -147,6 +150,7 @@ Item {
   }
 
   function close() {
+    if (root.scrollMode || root.controlMode || root.dragMode) root.exitSubmap()
     root.opened = false
   }
 
@@ -157,7 +161,7 @@ Item {
   }
 
   function toggle() {
-    if (root.controlMode || root.dragMode) { root.exitControlMode(); return }
+    if (root.controlMode || root.dragMode) { root.exitSubmap(); return }
     if (root.opened) root.dismiss()
     else root.open("{}")
   }
@@ -329,26 +333,17 @@ Item {
     return { x: Math.round(cx + w / 2), y: Math.round(cy + h / 2) }
   }
 
-  // Global centre of the focused screen, used for the centre key and as
-  // integer geometry in the generated submap Lua.
-  function centrePoint() {
-    var sc = root.focusedScreen()
-    if (!sc) return { x: 0, y: 0 }
-    return { x: sc.x + Math.round(sc.width / 2), y: sc.y + Math.round(sc.height / 2) }
-  }
-
   function enterScrollMode(panel) {
     var p = root.currentPoint(panel)
     if (!p) return
     if (scrollProc.running) return
-    var c = root.centrePoint()
     // The Lua travels as a positional argument, never interpolated into the
     // shell string.
     scrollProc.command = [root.shBin, "-c",
       root.moveCommand(panel.screen.x + p.x, panel.screen.y + p.y)
       + " && " + root.hyprctlBin + " eval \"$1\" >/dev/null"
       + " && " + root.hyprctlBin + " dispatch 'hl.dsp.submap(\"" + root.submapName + "\")' >/dev/null",
-      "mouseless", ControlModel.submapsLua({ centerX: c.x, centerY: c.y, ydotool: root.ydotoolAvailable })]
+      "mouseless", ControlModel.submapsLua({ ydotool: root.ydotoolAvailable })]
     scrollProc.running = true
     root.dismiss()
   }
@@ -363,17 +358,21 @@ Item {
   // Control mode: define the submaps (once) and enter the control one.
   function enterControlMode() {
     if (controlProc.running) return
-    var c = root.centrePoint()
+    // Close the hint overlay without a shell round trip: its exclusive
+    // keyboard focus would fight the submap.
+    root.opened = false
     controlProc.command = [root.shBin, "-c",
-      root.hyprctlBin + " eval \"$1\" >/dev/null"
+      (root.dragMode ? ControlModel.holdCommand(false) + " ; " : "")
+      + root.hyprctlBin + " eval \"$1\" >/dev/null"
       + " && " + root.hyprctlBin + " dispatch 'hl.dsp.submap(\"" + ControlModel.SUBMAP_CONTROL + "\")' >/dev/null",
-      "mouseless", ControlModel.submapsLua({ centerX: c.x, centerY: c.y, ydotool: root.ydotoolAvailable })]
+      "mouseless", ControlModel.submapsLua({ ydotool: root.ydotoolAvailable })]
     controlProc.running = true
   }
 
-  // Releasing here is belt and braces: every drag-submap exit already
-  // releases, but a stuck left button is the one failure worth doubling up on.
-  function exitControlMode() {
+  // Leaves whichever pointer submap is active. Releasing first is belt and
+  // braces: every drag-submap exit already releases, but a stuck left button
+  // is the one failure worth doubling up on.
+  function exitSubmap() {
     exitProc.command = [root.shBin, "-c",
       (root.dragMode ? ControlModel.holdCommand(false) + " ; " : "")
       + root.hyprctlBin + " dispatch 'hl.dsp.submap(\"reset\")' >/dev/null"]
@@ -411,6 +410,8 @@ Item {
     exitProc.running = false
     cursorWatchdog.stop(); clickWatchdog.stop(); scrollWatchdog.stop()
     controlWatchdog.stop(); exitWatchdog.stop(); clickTimer.stop()
+    // Never leave the left button held across a shell restart.
+    if (root.dragMode && root.ydotoolAvailable) Quickshell.execDetached([ControlModel.YDOTOOL, "click", "0x80"])
   }
 
   // Mirror Hyprland's submap so the pill shows exactly while one is active.
@@ -418,10 +419,15 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       if (!event || String(event.name) !== "submap") return
+      var wasDrag = root.dragMode
       var name = String(event.data || "")
       root.scrollMode = name === ControlModel.SUBMAP_SCROLL
       root.controlMode = name === ControlModel.SUBMAP_CONTROL
       root.dragMode = name === ControlModel.SUBMAP_DRAG
+      // Any switch out of drag that did not come from a drag bind (reset from
+      // outside, reload, shell restart) must not leave the button down.
+      if (wasDrag && !root.dragMode && root.ydotoolAvailable)
+        Quickshell.execDetached([ControlModel.YDOTOOL, "click", "0x80"])
     }
   }
 
@@ -543,7 +549,7 @@ Item {
             if (root.controlMode)
               return "CONTROL  arrows/hjkl move (Ctrl faster)  Space/Enter click  v/Ins drag  u/d scroll  Tab scroll mode  Home centre  Esc exit"
                 + (root.ydotoolAvailable ? "" : "  (drag needs ydotool)")
-            return "Scroll: arrows or hjkl, Shift = faster, PgUp/PgDn = page   Enter = click (Shift right, Ctrl middle)   Esc/Space/Tab = done"
+            return "Scroll: arrows or hjkl, Shift = faster, PgUp/PgDn = page   Enter = click (Shift right, Ctrl middle)   Esc/Space = done, Tab = control mode"
           }
         }
       }

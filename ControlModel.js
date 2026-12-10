@@ -61,7 +61,7 @@ function movementBinds(build, step, fastStep) {
   return binds
 }
 
-// Bind shape: { keys, cmd?, repeat?, submap?, cursor? }. See bindLua for how
+// Bind shape: { keys, cmd?, repeat?, submap?, centre? }. See bindLua for how
 // each field renders.
 function controlBinds() {
   var binds = movementBinds(moveCommand, MOVE_STEP, FAST_STEP)
@@ -79,9 +79,9 @@ function controlBinds() {
   binds.push({ keys: "d", cmd: scrollCommand(SCROLL_STEP, 0), repeat: true })
   binds.push({ keys: "v", cmd: holdCommand(true), submap: SUBMAP_DRAG })
   binds.push({ keys: "Insert", cmd: holdCommand(true), submap: SUBMAP_DRAG })
-  // Coordinates are placeholders: submapsLua fills in the focused screen centre.
-  binds.push({ keys: "Home", cursor: { x: 0, y: 0 } })
-  binds.push({ keys: "c", cursor: { x: 0, y: 0 } })
+  // Resolved at press time against the active monitor, so it follows focus.
+  binds.push({ keys: "Home", centre: true })
+  binds.push({ keys: "c", centre: true })
   binds.push({ keys: "Tab", submap: SUBMAP_SCROLL })
   binds.push({ keys: "Escape", submap: "reset" })
   return binds
@@ -140,10 +140,11 @@ function bindLua(bind) {
       + "hl.dispatch(hl.dsp.exec_cmd(" + luaString(bind.cmd) + ")); "
       + "hl.dispatch(hl.dsp.submap(" + luaString(bind.submap) + ")) end)"
   }
-  if (bind.cursor) {
-    var x = Math.round(Number(bind.cursor.x)) || 0
-    var y = Math.round(Number(bind.cursor.y)) || 0
-    return "hl.bind(" + luaString(bind.keys) + ", hl.dsp.cursor.move({x=" + x + ", y=" + y + "}))"
+  if (bind.centre) {
+    return "hl.bind(" + luaString(bind.keys) + ", function() "
+      + "local m = hl.get_active_monitor(); "
+      + "if m then hl.dispatch(hl.dsp.cursor.move({x = m.x + math.floor(m.width / 2), y = m.y + math.floor(m.height / 2)})) end "
+      + "end)"
   }
   if (bind.submap) return "hl.bind(" + luaString(bind.keys) + ", hl.dsp.submap(" + luaString(bind.submap) + "))"
   if (bind.cmd)
@@ -165,14 +166,11 @@ function submapBlock(name, binds) {
 function submapsLua(opts) {
   opts = opts || {}
   var ydotool = opts.ydotool === true
-  var centerX = Math.round(Number(opts.centerX)) || 0
-  var centerY = Math.round(Number(opts.centerY)) || 0
   var control = []
   var binds = controlBinds()
   for (var i = 0; i < binds.length; i++) {
     var b = binds[i]
-    if (b.cursor) control.push({ keys: b.keys, cursor: { x: centerX, y: centerY } })
-    else if (!ydotool && (b.keys === "v" || b.keys === "Insert")) control.push({ keys: b.keys })
+    if (!ydotool && (b.keys === "v" || b.keys === "Insert")) control.push({ keys: b.keys })
     else control.push(b)
   }
   var blocks = [submapBlock(SUBMAP_CONTROL, control)]

@@ -94,9 +94,9 @@ underneath.
 **Scroll.** Tab parks the pointer and enters a Hyprland submap named
 `mouseless-scroll`; a pill at the bottom of the screen shows while it is
 active. Arrows or `hjkl` scroll, Shift scrolls faster, PgUp and PgDn page,
-Enter clicks where the pointer sits (Shift right, Ctrl middle). Esc, Space, or
-Tab leave the submap. The submap is defined by the plugin at runtime, so
-nothing needs adding to `bindings.lua`.
+Enter clicks where the pointer sits (Shift right, Ctrl middle). Esc or Space
+leave the submap; Tab switches to control mode. The submap is defined by the
+plugin at runtime, so nothing needs adding to `bindings.lua`.
 
 ## Control mode
 
@@ -165,16 +165,20 @@ what this one does:
 - On a click, move, or scroll request runs `/usr/bin/hyprctl dispatch` to
   warp the pointer and `/usr/bin/wlrctl pointer move` / `click` / `scroll` to
   nudge, click, and scroll. Nothing runs until you press a final key.
-- On entering scroll mode runs `/usr/bin/hyprctl eval` once to define the
-  `mouseless-scroll` submap, then `hyprctl dispatch` to enter it. The submap
-  binds only run `/usr/bin/wlrctl` and `hl.dsp.submap("reset")`. It lives in
-  Hyprland's memory until the next Hyprland restart and is never written to
-  your config files.
+- On entering scroll or control mode runs `/usr/bin/hyprctl eval` once to
+  define the `mouseless-scroll`, `mouseless-control` and `mouseless-drag`
+  submaps, then `hyprctl dispatch` to enter one. The submap binds run
+  `/usr/bin/wlrctl` (move, click, scroll), `/usr/bin/ydotool` (press and
+  release the left button for drag) and `hl.dsp.submap(...)` transitions. They
+  live in Hyprland's memory until the next Hyprland restart and are never
+  written to your config files.
 - Reads and writes exactly one file it owns, `~/.config/omarchy/mouseless.json`,
   and only when you change a setting or hand-edit it.
 - Makes no network requests and installs no packages.
 - No sudo or pkexec is required.
-- Starts no daemons or background processes.
+- Starts no daemons or background processes of its own. Drag needs `ydotool`,
+  whose `ydotoold` daemon you start yourself (`systemctl --user enable --now
+  ydotool.service`); without it drag is disabled.
 
 How those calls are bounded:
 
@@ -183,11 +187,11 @@ How those calls are bounded:
   content, or key text is ever interpolated into a command. The submap Lua is
   a constant built from a fixed bind table and is passed to `sh` as a
   positional argument, not spliced into the shell string.
-- Each of the three child processes (cursor position, click, scroll mode) is a
-  single instance with a 5-second watchdog that kills it. Their output is not
-  collected, except `cursorpos`, where only the first line is read and only
-  its first 64 bytes are parsed. Unloading the plugin stops every process and
-  timer.
+- Each of the six child processes (cursor position, click, scroll entry,
+  control entry, submap exit, ydotool check) is a single instance with a
+  5-second watchdog that kills it. Their output is not collected, except
+  `cursorpos`, where only the first line is read and only its first 64 bytes
+  are parsed. Unloading the plugin stops every process and timer.
 - The settings file is capped at 64 KiB and every value is checked against an
   allowlist; anything else falls back to the defaults. All on-screen text is
   rendered as plain text.
@@ -209,17 +213,19 @@ Install the plugin as above, then edit the files under
 checkout's `origin` at your fork. Apply changes with `omarchy restart shell`:
 this overlay is `keepLoaded`, and the shell's file watcher does not replace a
 running keepLoaded component. Run `scripts/check` before committing: it
-validates the manifest, runs the `HintModel.js` tests under node, and runs
-`qmllint` when it is installed.
+validates the manifest, runs the `HintModel.js` and `ControlModel.js` tests
+under node, and runs `qmllint` when it is installed.
 
 Layout:
 
 | File | Role |
 |---|---|
 | `manifest.json` | Plugin manifest: overlay kind, entry point. |
-| `Mouseless.qml` | The overlay, key handling, settings card, scroll pill, and the shell-outs. |
+| `Mouseless.qml` | The overlay, key handling, settings card, submap pill, and the shell-outs. |
 | `HintModel.js` | Pure functions: grid and fine-block geometry, labels, settings defaults and sanitising. |
+| `ControlModel.js` | Pure functions: pointer commands, submap bind tables and the generated submap Lua. |
 | `tests/hint-model.test.js` | Unit tests for `HintModel.js`. |
+| `tests/control-model.test.js` | Unit tests for `ControlModel.js`. |
 | `scripts/check` | All offline checks in one command. |
 | `docs/PLAN.md` | Design notes and findings. |
 
