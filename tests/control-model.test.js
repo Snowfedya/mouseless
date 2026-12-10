@@ -22,3 +22,38 @@ assert.strictEqual(C.SUBMAP_CONTROL, "mouseless-control")
 assert.strictEqual(C.SUBMAP_DRAG, "mouseless-drag")
 assert.strictEqual(C.SUBMAP_SCROLL, "mouseless-scroll")
 console.log("control-model ok")
+
+const keys = (binds) => binds.map((b) => b.keys)
+const ctrl = C.controlBinds()
+const drag = C.dragBinds()
+const scroll = C.scrollBinds()
+
+// Every essential action has a layout-independent key (Russian layout).
+for (const k of ["Left", "Right", "Up", "Down", "Return", "space", "Tab", "Escape", "Insert", "Home", "Prior", "Next"])
+  assert.ok(keys(ctrl).includes(k), "control must bind " + k)
+// Letter aliases are extras, not the only way in.
+for (const k of ["h", "j", "k", "l", "u", "d", "v", "c"])
+  assert.ok(keys(ctrl).includes(k), "control must alias " + k)
+// Shift+arrows stay with the app for native text selection.
+assert.ok(!keys(ctrl).concat(keys(drag)).some((k) => k.startsWith("SHIFT + ") && /Left|Right|Up|Down/.test(k)))
+// Movement repeats; clicks do not.
+assert.strictEqual(ctrl.find((b) => b.keys === "Left").repeat, true)
+assert.strictEqual(ctrl.find((b) => b.keys === "Return").repeat, undefined)
+// Drag is entered by a Lua function that presses first, then switches submap.
+const press = ctrl.find((b) => b.keys === "v")
+assert.strictEqual(press.cmd, C.holdCommand(true))
+assert.strictEqual(press.submap, C.SUBMAP_DRAG)
+const ins = ctrl.find((b) => b.keys === "Insert")
+assert.strictEqual(ins.cmd, press.cmd)
+assert.strictEqual(ins.submap, press.submap)
+// Releasing always happens before leaving the drag submap.
+const esc = drag.find((b) => b.keys === "Escape")
+assert.strictEqual(esc.cmd, C.holdCommand(false))
+assert.strictEqual(esc.submap, "reset")
+assert.deepStrictEqual(drag.find((b) => b.keys === "v"), { keys: "v", cmd: C.holdCommand(false), submap: C.SUBMAP_CONTROL })
+// Drag movement goes through ydotool, on the same device that holds the button.
+assert.ok(drag.find((b) => b.keys === "Left").cmd.startsWith("/usr/bin/ydotool mousemove"))
+// Scroll mode returns to control.
+assert.deepStrictEqual(scroll.find((b) => b.keys === "Tab"), { keys: "Tab", submap: C.SUBMAP_CONTROL })
+assert.ok(scroll.find((b) => b.keys === "j").repeat)
+console.log("control-binds ok")
