@@ -57,3 +57,31 @@ assert.ok(drag.find((b) => b.keys === "Left").cmd.startsWith("/usr/bin/ydotool m
 assert.deepStrictEqual(scroll.find((b) => b.keys === "Tab"), { keys: "Tab", submap: C.SUBMAP_CONTROL })
 assert.ok(scroll.find((b) => b.keys === "j").repeat)
 console.log("control-binds ok")
+
+const center = { centerX: 960, centerY: 540 }
+const withYdo = C.submapsLua({ ...center, ydotool: true })
+const noYdo = C.submapsLua({ ...center, ydotool: false })
+// One definition per submap, in one guarded chunk.
+assert.ok(withYdo.startsWith("if _G.mouseless_submaps_defined then return end\n"))
+assert.ok(withYdo.indexOf('hl.define_submap("mouseless-control"') < withYdo.indexOf('hl.define_submap("mouseless-drag"'))
+assert.ok(withYdo.indexOf('hl.define_submap("mouseless-drag"') < withYdo.indexOf('hl.define_submap("mouseless-scroll"'))
+// Repeat flag only where asked.
+// Repeat flag only where asked (scroll does repeat Return, so scope to control).
+const controlLua = withYdo.slice(withYdo.indexOf('hl.define_submap("mouseless-control"'), withYdo.indexOf('hl.define_submap("mouseless-drag"'))
+assert.ok(controlLua.includes('hl.bind("Left", hl.dsp.exec_cmd("/usr/bin/wlrctl pointer move -16 0"), { repeating = true })'))
+assert.ok(!controlLua.includes('hl.bind("Return", hl.dsp.exec_cmd("/usr/bin/wlrctl pointer click left"), { repeating = true })'))
+// Centre is integer geometry, never text.
+assert.ok(withYdo.includes('hl.bind("Home", hl.dsp.cursor.move({x=960, y=540}))'))
+// Pressing drag is a function: press, then submap (one line, so `end)` lines
+// below are exactly the submap closers).
+assert.ok(withYdo.includes('hl.bind("v", function() hl.dispatch(hl.dsp.exec_cmd("/usr/bin/ydotool click 0x40")); hl.dispatch(hl.dsp.submap("mouseless-drag")) end)'))
+// Without ydotool there is no ydotool text anywhere and drag is inert.
+assert.ok(!noYdo.includes("ydotool"))
+assert.ok(!noYdo.includes('hl.define_submap("mouseless-drag"'))
+assert.ok(noYdo.includes('hl.bind("v", hl.dsp.no_op())'))
+assert.ok(noYdo.includes('hl.bind("Insert", hl.dsp.no_op())'))
+// Balanced blocks: three define_submap opens, three closes.
+assert.strictEqual((withYdo.match(/hl\.define_submap\(/g) || []).length, 3)
+assert.strictEqual((withYdo.match(/^end\)$/gm) || []).length, 3)
+assert.ok(withYdo.endsWith("end)"))
+console.log("control-lua ok")

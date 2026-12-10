@@ -125,11 +125,70 @@ function scrollBinds() {
   return binds
 }
 
+// ---- Lua rendering ----
+
+function luaString(s) {
+  return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'
+}
+
+// Render one bind. A bind with both a command and a submap runs the command
+// first (e.g. press the button) and then switches submap, on one line so that
+// `end)` lines in the output are exactly the submap closers.
+function bindLua(bind) {
+  if (bind.cmd && bind.submap) {
+    return "hl.bind(" + luaString(bind.keys) + ", function() "
+      + "hl.dispatch(hl.dsp.exec_cmd(" + luaString(bind.cmd) + ")); "
+      + "hl.dispatch(hl.dsp.submap(" + luaString(bind.submap) + ")) end)"
+  }
+  if (bind.cursor) {
+    var x = Math.round(Number(bind.cursor.x)) || 0
+    var y = Math.round(Number(bind.cursor.y)) || 0
+    return "hl.bind(" + luaString(bind.keys) + ", hl.dsp.cursor.move({x=" + x + ", y=" + y + "}))"
+  }
+  if (bind.submap) return "hl.bind(" + luaString(bind.keys) + ", hl.dsp.submap(" + luaString(bind.submap) + "))"
+  if (bind.cmd)
+    return "hl.bind(" + luaString(bind.keys) + ", hl.dsp.exec_cmd(" + luaString(bind.cmd) + ")"
+      + (bind.repeat ? ", { repeating = true }" : "") + ")"
+  return "hl.bind(" + luaString(bind.keys) + ", hl.dsp.no_op())"
+}
+
+function submapBlock(name, binds) {
+  var lines = ["hl.define_submap(" + luaString(name) + ", function()"]
+  for (var i = 0; i < binds.length; i++) lines.push("  " + bindLua(binds[i]))
+  lines.push("end)")
+  return lines.join("\n")
+}
+
+// The whole set of submaps in one guarded chunk: re-entering the mode must
+// not stack duplicate binds, and a Hyprland config reload clears both the
+// global and the binds.
+function submapsLua(opts) {
+  opts = opts || {}
+  var ydotool = opts.ydotool === true
+  var centerX = Math.round(Number(opts.centerX)) || 0
+  var centerY = Math.round(Number(opts.centerY)) || 0
+  var control = []
+  var binds = controlBinds()
+  for (var i = 0; i < binds.length; i++) {
+    var b = binds[i]
+    if (b.cursor) control.push({ keys: b.keys, cursor: { x: centerX, y: centerY } })
+    else if (!ydotool && (b.keys === "v" || b.keys === "Insert")) control.push({ keys: b.keys })
+    else control.push(b)
+  }
+  var blocks = [submapBlock(SUBMAP_CONTROL, control)]
+  if (ydotool) blocks.push(submapBlock(SUBMAP_DRAG, dragBinds()))
+  blocks.push(submapBlock(SUBMAP_SCROLL, scrollBinds()))
+  return "if _G.mouseless_submaps_defined then return end\n"
+    + "_G.mouseless_submaps_defined = true\n"
+    + blocks.join("\n")
+}
+
 if (typeof module !== "undefined") module.exports = {
   HYPRCTL: HYPRCTL, WLRCTL: WLRCTL, YDOTOOL: YDOTOOL,
   SUBMAP_CONTROL: SUBMAP_CONTROL, SUBMAP_DRAG: SUBMAP_DRAG, SUBMAP_SCROLL: SUBMAP_SCROLL,
   MOVE_STEP: MOVE_STEP, FAST_STEP: FAST_STEP, DRAG_STEP: DRAG_STEP, DRAG_FAST_STEP: DRAG_FAST_STEP, SCROLL_STEP: SCROLL_STEP,
   moveCommand: moveCommand, dragMoveCommand: dragMoveCommand, scrollCommand: scrollCommand,
   clickCommand: clickCommand, holdCommand: holdCommand,
-  controlBinds: controlBinds, dragBinds: dragBinds, scrollBinds: scrollBinds
+  controlBinds: controlBinds, dragBinds: dragBinds, scrollBinds: scrollBinds,
+  bindLua: bindLua, submapsLua: submapsLua
 }
