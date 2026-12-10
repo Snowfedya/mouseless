@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import QtQuick
 import qs.Commons
 import "HintModel.js" as HintModel
+import "ControlModel.js" as ControlModel
 
 // Keyboard-driven pointer overlay.
 //
@@ -34,7 +35,8 @@ Item {
   // could scroll underneath it) and the submap's binds drive wlrctl. This flag
   // mirrors Hyprland's submap event and only shows the hint pill.
   property bool scrollMode: false
-  readonly property string submapName: "mouseless-scroll"
+  readonly property string submapName: ControlModel.SUBMAP_SCROLL
+  property bool ydotoolAvailable: false
 
   // ---- persisted settings (see HintModel.defaultSettings) ----
   property var settings: HintModel.defaultSettings()
@@ -62,7 +64,6 @@ Item {
   // Action chosen with the final key: "left", "right", "middle", "double",
   // or "none" (move only).
   property string button: "left"
-  readonly property int scrollStep: 15
 
   // Arrow-key highlight: a coarse cell, and a subcell once drilled in.
   property int cursorCol: 0
@@ -321,48 +322,26 @@ Item {
     return { x: Math.round(cx + w / 2), y: Math.round(cy + h / 2) }
   }
 
-  // Lua that defines the scroll submap once per Hyprland Lua state. It runs
-  // on every entry so the submap comes back after a Hyprland config reload.
-  function submapLua() {
-    var st = root.scrollStep
-    var wlrctl = root.wlrctlBin
-    var binds = [
-      ["Up", wlrctl + " pointer scroll -" + st + " 0"], ["Down", wlrctl + " pointer scroll " + st + " 0"],
-      ["Left", wlrctl + " pointer scroll 0 -" + st], ["Right", wlrctl + " pointer scroll 0 " + st],
-      ["k", wlrctl + " pointer scroll -" + st + " 0"], ["j", wlrctl + " pointer scroll " + st + " 0"],
-      ["h", wlrctl + " pointer scroll 0 -" + st], ["l", wlrctl + " pointer scroll 0 " + st],
-      ["SHIFT + Up", wlrctl + " pointer scroll -" + st * 4 + " 0"], ["SHIFT + Down", wlrctl + " pointer scroll " + st * 4 + " 0"],
-      ["SHIFT + Left", wlrctl + " pointer scroll 0 -" + st * 4], ["SHIFT + Right", wlrctl + " pointer scroll 0 " + st * 4],
-      ["SHIFT + k", wlrctl + " pointer scroll -" + st * 4 + " 0"], ["SHIFT + j", wlrctl + " pointer scroll " + st * 4 + " 0"],
-      ["Prior", wlrctl + " pointer scroll -" + st * 20 + " 0"], ["Next", wlrctl + " pointer scroll " + st * 20 + " 0"],
-      ["Return", wlrctl + " pointer click left"], ["SHIFT + Return", wlrctl + " pointer click right"],
-      ["CTRL + Return", wlrctl + " pointer click middle"]
-    ]
-    // Guarded by a Lua global so repeated entries do not stack duplicate
-    // binds. A Hyprland config reload clears both the global and the binds.
-    var lua = 'if _G.mouseless_scroll_defined then return end\n'
-      + '_G.mouseless_scroll_defined = true\n'
-      + 'hl.define_submap("' + root.submapName + '", function()\n'
-    for (var i = 0; i < binds.length; i++)
-      lua += '  hl.bind("' + binds[i][0] + '", hl.dsp.exec_cmd("' + binds[i][1] + '"), { repeating = true })\n'
-    lua += '  hl.bind("Escape", hl.dsp.submap("reset"))\n'
-    lua += '  hl.bind("space", hl.dsp.submap("reset"))\n'
-    lua += '  hl.bind("Tab", hl.dsp.submap("reset"))\n'
-    lua += 'end)'
-    return lua
+  // Global centre of the focused screen, used for the centre key and as
+  // integer geometry in the generated submap Lua.
+  function centrePoint() {
+    var sc = root.focusedScreen()
+    if (!sc) return { x: 0, y: 0 }
+    return { x: sc.x + Math.round(sc.width / 2), y: sc.y + Math.round(sc.height / 2) }
   }
 
   function enterScrollMode(panel) {
     var p = root.currentPoint(panel)
     if (!p) return
     if (scrollProc.running) return
+    var c = root.centrePoint()
     // The Lua travels as a positional argument, never interpolated into the
     // shell string.
     scrollProc.command = [root.shBin, "-c",
       root.moveCommand(panel.screen.x + p.x, panel.screen.y + p.y)
       + " && " + root.hyprctlBin + " eval \"$1\" >/dev/null"
       + " && " + root.hyprctlBin + " dispatch 'hl.dsp.submap(\"" + root.submapName + "\")' >/dev/null",
-      "mouseless", root.submapLua()]
+      "mouseless", ControlModel.submapsLua({ centerX: c.x, centerY: c.y, ydotool: root.ydotoolAvailable })]
     scrollProc.running = true
     root.dismiss()
   }
