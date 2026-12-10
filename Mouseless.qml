@@ -35,8 +35,13 @@ Item {
   // could scroll underneath it) and the submap's binds drive wlrctl. This flag
   // mirrors Hyprland's submap event and only shows the hint pill.
   property bool scrollMode: false
+  // Control mode (continuous pointer) and drag (left button held) live in
+  // submaps too; these mirror Hyprland's submap event for the pill.
+  property bool controlMode: false
+  property bool dragMode: false
   readonly property string submapName: ControlModel.SUBMAP_SCROLL
   property bool ydotoolAvailable: false
+  property bool ydotoolChecked: false
 
   // ---- persisted settings (see HintModel.defaultSettings) ----
   property var settings: HintModel.defaultSettings()
@@ -131,7 +136,8 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) {}
-    if (payload.mode) root.mode = String(payload.mode)
+    root.mode = payload.mode ? String(payload.mode) : "hint"
+    if (root.mode === "control") { root.enterControlMode(); return }
     root.resetSelection()
     root.settingsOpen = false
     root.activeScreen = root.focusedScreen()
@@ -151,6 +157,7 @@ Item {
   }
 
   function toggle() {
+    if (root.controlMode || root.dragMode) { root.exitControlMode(); return }
     if (root.opened) root.dismiss()
     else root.open("{}")
   }
@@ -353,19 +360,68 @@ Item {
   }
   Timer { id: scrollWatchdog; interval: root.childDeadlineMs; onTriggered: scrollProc.running = false }
 
+  // Control mode: define the submaps (once) and enter the control one.
+  function enterControlMode() {
+    if (controlProc.running) return
+    var c = root.centrePoint()
+    controlProc.command = [root.shBin, "-c",
+      root.hyprctlBin + " eval \"$1\" >/dev/null"
+      + " && " + root.hyprctlBin + " dispatch 'hl.dsp.submap(\"" + ControlModel.SUBMAP_CONTROL + "\")' >/dev/null",
+      "mouseless", ControlModel.submapsLua({ centerX: c.x, centerY: c.y, ydotool: root.ydotoolAvailable })]
+    controlProc.running = true
+  }
+
+  // Releasing here is belt and braces: every drag-submap exit already
+  // releases, but a stuck left button is the one failure worth doubling up on.
+  function exitControlMode() {
+    exitProc.command = [root.shBin, "-c",
+      (root.dragMode ? ControlModel.holdCommand(false) + " ; " : "")
+      + root.hyprctlBin + " dispatch 'hl.dsp.submap(\"reset\")' >/dev/null"]
+    exitProc.running = true
+  }
+
+  Process {
+    id: controlProc
+    onStarted: controlWatchdog.restart()
+    onExited: function(code) { controlWatchdog.stop(); if (code !== 0) console.warn("mouseless control mode exited", code) }
+  }
+  Timer { id: controlWatchdog; interval: root.childDeadlineMs; onTriggered: controlProc.running = false }
+
+  Process {
+    id: exitProc
+    onStarted: exitWatchdog.restart()
+    onExited: exitWatchdog.stop()
+  }
+  Timer { id: exitWatchdog; interval: root.childDeadlineMs; onTriggered: exitProc.running = false }
+
+  // ydotool is only needed to hold the left button during a drag. Without it
+  // everything else still works and the pill says so.
+  Process {
+    id: ydoCheck
+    command: ["/usr/bin/test", "-x", ControlModel.YDOTOOL]
+    onExited: function(code) { root.ydotoolChecked = true; root.ydotoolAvailable = code === 0 }
+  }
+  Component.onCompleted: ydoCheck.running = true
+
   Component.onDestruction: {
     cursorProc.running = false
     clickProc.running = false
     scrollProc.running = false
-    cursorWatchdog.stop(); clickWatchdog.stop(); scrollWatchdog.stop(); clickTimer.stop()
+    controlProc.running = false
+    exitProc.running = false
+    cursorWatchdog.stop(); clickWatchdog.stop(); scrollWatchdog.stop()
+    controlWatchdog.stop(); exitWatchdog.stop(); clickTimer.stop()
   }
 
-  // Mirror Hyprland's submap so the pill shows exactly while scrolling.
+  // Mirror Hyprland's submap so the pill shows exactly while one is active.
   Connections {
     target: Hyprland
     function onRawEvent(event) {
       if (!event || String(event.name) !== "submap") return
-      root.scrollMode = String(event.data || "") === root.submapName
+      var name = String(event.data || "")
+      root.scrollMode = name === ControlModel.SUBMAP_SCROLL
+      root.controlMode = name === ControlModel.SUBMAP_CONTROL
+      root.dragMode = name === ControlModel.SUBMAP_DRAG
     }
   }
 
@@ -449,15 +505,15 @@ Item {
     return true
   }
 
-  // Scroll-mode pill: shown while the Hyprland submap is active. It takes
-  // no keyboard focus, so pointer events keep flowing to the app.
+  // Submap pill: shown while scroll, control or drag is active. It takes no
+  // keyboard focus, so pointer events keep flowing to the app.
   Variants {
     model: Quickshell.screens
 
     PanelWindow {
       property var modelData
       screen: modelData
-      visible: root.scrollMode
+      visible: root.scrollMode || root.controlMode || root.dragMode
       anchors { bottom: true }
       margins { bottom: Style.spacing.lg }
       implicitWidth: pill.implicitWidth + Style.spacing.xl * 2
@@ -482,7 +538,13 @@ Item {
               textFormat: Text.PlainText
           font.pixelSize: Style.font.body
           color: root.labelText
-          text: "Scroll: arrows or hjkl, Shift = faster, PgUp/PgDn = page   Enter = click (Shift right, Ctrl middle)   Esc/Space/Tab = done"
+          text: {
+            if (root.dragMode) return "DRAG  move to target  v/Enter release  Esc cancel"
+            if (root.controlMode)
+              return "CONTROL  arrows/hjkl move (Ctrl faster)  Space/Enter click  v/Ins drag  u/d scroll  Tab scroll mode  Home centre  Esc exit"
+                + (root.ydotoolAvailable ? "" : "  (drag needs ydotool)")
+            return "Scroll: arrows or hjkl, Shift = faster, PgUp/PgDn = page   Enter = click (Shift right, Ctrl middle)   Esc/Space/Tab = done"
+          }
         }
       }
     }
